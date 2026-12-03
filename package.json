@@ -2,7 +2,7 @@
   "name": "mono-life-server",
   "version": "1.0.0",
   "private": true,
-  "description": "Starter realtime room server for MONO LIFE",
+  "description": "MONO LIFE multiplayer and Firebase authentication server",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
