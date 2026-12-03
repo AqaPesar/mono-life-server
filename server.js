@@ -2,13 +2,42 @@ const express = require("express");
 const http = require("http");
 const { WebSocketServer, WebSocket } = require("ws");
 const crypto = require("crypto");
+const admin = require("firebase-admin");
+const fs = require("fs");
 
 const PORT = process.env.PORT || 3000;
 const MAX_PLAYERS = 8;
 const app = express();
 app.disable("x-powered-by");
+let db = null;
+let firebaseReady = false;
+
+try {
+  const serviceAccountPath = "/etc/secrets/firebase-service-account.json";
+
+  const serviceAccount = JSON.parse(
+    fs.readFileSync(serviceAccountPath, "utf8")
+  );
+
+  admin.initializeApp({
+    credential: admin.credential.cert(serviceAccount)
+  });
+
+  db = admin.firestore();
+  firebaseReady = true;
+
+  console.log("Firebase connected successfully.");
+} catch (error) {
+  console.error("Firebase connection failed:", error.message);
+}
 app.get("/", (_req, res) => res.status(200).send("MONO LIFE server is running."));
-app.get("/health", (_req, res) => res.json({ ok: true, game: "MONO LIFE" }));
+app.get("/health", (_req, res) => {
+  res.json({
+    ok: true,
+    game: "MONO LIFE",
+    firebase: firebaseReady
+  });
+});
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 16 * 1024 });
