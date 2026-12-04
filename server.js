@@ -200,89 +200,63 @@ app.post('/api/auth/register-profile', rateLimit({ max: 10 }), requireFirebase, 
   }
 });
 
-// Username login is resolved and verified on the server.
-// A Firebase custom token establishes the client session.
-app.post('/api/auth/login', rateLimit({ max: 8 }), async (req, res) => {
+// Password reset with Firebase response validation.
+app.post('/api/auth/forgot-password', rateLimit({ max: 5 }), async (req, res) => {
+  const generic = {
+    ok: true,
+    message: 'If that account exists, a password reset email has been sent to its registered email address.'
+  };
+
   if (!firebaseReady || !db || !FIREBASE_WEB_API_KEY) {
-    return res.status(503).json({
-      error: 'Login service is not configured on the server.'
-    });
+    console.error('Password reset unavailable: Firebase is not configured.');
+    return res.json(generic);
   }
 
   const parsed = normalizeUsername(req.body && req.body.username);
-  const password = typeof req.body?.password === 'string'
-    ? req.body.password
-    : '';
-
-  if (!parsed || !password || password.length > 256) {
-    return res.status(400).json({
-      error: 'Invalid username or password.'
-    });
-  }
+  if (!parsed) return res.json(generic);
 
   try {
-    const usernameSnap = await db.collection('usernames').doc(parsed.key).get();
+    const snap = await db.collection('usernames').doc(parsed.key).get();
 
-    if (!usernameSnap.exists) {
-      return res.status(401).json({
-        error: 'Invalid username or password.'
-      });
+    if (!snap.exists) return res.json(generic);
+
+    const email = snap.data().email;
+    if (!email) {
+      console.error('Password reset failed: email field is missing.');
+      return res.json(generic);
     }
 
-    const profile = usernameSnap.data();
-
     const response = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+      `https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email: profile.email,
-          password,
-          returnSecureToken: true
+          requestType: 'PASSWORD_RESET',
+          email
         })
       }
     );
 
-    if (!response.ok) {
-      return res.status(401).json({
-        error: 'Invalid username or password.'
-      });
-    }
-
     const result = await response.json();
-    const decoded = await admin.auth().verifyIdToken(result.idToken);
 
-    if (decoded.uid !== profile.uid) {
-      return res.status(401).json({
-        error: 'Invalid username or password.'
-      });
+    if (!response.ok) {
+      console.error(
+        'Password reset rejected by Firebase:',
+        response.status,
+        result.error?.message || 'Unknown error'
+      );
+    } else {
+      console.log('Password reset email accepted by Firebase.');
     }
-
-    if (decoded.email_verified !== true) {
-      return res.status(403).json({
-        error: 'EMAIL_NOT_VERIFIED',
-        code: 'EMAIL_NOT_VERIFIED'
-      });
-    }
-
-    const customToken = await admin.auth().createCustomToken(profile.uid);
-
-    return res.json({
-      ok: true,
-      customToken,
-      username: profile.username,
-      emailVerified: true
-    });
 
   } catch (error) {
-    console.error('Username login failed:', error.message);
-
-    return res.status(500).json({
-      error: 'Login could not be completed. Please try again.'
-    });
+    console.error('Password reset request failed:', error.message);
   }
+
+  return res.json(generic);
 });
+
 
 // Password reset uses a generic response to avoid revealing usernames.
 app.post('/api/auth/forgot-password', rateLimit({ max: 5 }), async (req, res) => {
