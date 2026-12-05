@@ -200,6 +200,118 @@ app.post('/api/auth/register-profile', rateLimit({ max: 10 }), requireFirebase, 
   }
 });
 
+// Username login with Firebase Authentication.
+app.post('/api/auth/login', rateLimit({ max: 8 }), async (req, res) => {
+  if (!firebaseReady || !db || !FIREBASE_WEB_API_KEY) {
+    return res.status(503).json({
+      error: 'Login service is not configured on the server.'
+    });
+  }
+
+  const parsed = normalizeUsername(req.body && req.body.username);
+  const password = typeof req.body?.password === 'string'
+    ? req.body.password
+    : '';
+
+  if (!parsed || !password || password.length > 256) {
+    return res.status(400).json({
+      error: 'Invalid username or password.'
+    });
+  }
+
+  try {
+    // Find username profile.
+    const usernameSnap = await db
+      .collection('usernames')
+      .doc(parsed.key)
+      .get();
+
+    if (!usernameSnap.exists) {
+      return res.status(401).json({
+        error: 'Invalid username or password.'
+      });
+    }
+
+    const profile = usernameSnap.data();
+
+    if (!profile.email || !profile.uid) {
+      console.error('Login failed: User profile is incomplete.');
+
+      return res.status(500).json({
+        error: 'Login could not be completed. Please try again.'
+      });
+    }
+
+    // Verify email and password with Firebase.
+    const response = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(FIREBASE_WEB_API_KEY)}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          email: profile.email,
+          password,
+          returnSecureToken: true
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      console.error(
+        'Firebase login rejected:',
+        response.status,
+        result.error?.message || 'Unknown error'
+      );
+
+      return res.status(401).json({
+        error: 'Invalid username or password.'
+      });
+    }
+
+    // Verify Firebase identity.
+    const decoded = await admin.auth().verifyIdToken(result.idToken);
+
+    if (decoded.uid !== profile.uid) {
+      console.error('Login failed: UID mismatch.');
+
+      return res.status(401).json({
+        error: 'Invalid username or password.'
+      });
+    }
+
+    // Require verified email.
+    if (decoded.email_verified !== true) {
+      return res.status(403).json({
+        error: 'EMAIL_NOT_VERIFIED',
+        code: 'EMAIL_NOT_VERIFIED'
+      });
+    }
+
+    // Create Firebase custom token for the game client.
+    const customToken = await admin.auth().createCustomToken(profile.uid);
+
+    console.log('Username login successful:', profile.username);
+
+    return res.json({
+      ok: true,
+      customToken,
+      username: profile.username,
+      emailVerified: true
+    });
+
+  } catch (error) {
+    console.error('Username login failed:', error.message);
+
+    return res.status(500).json({
+      error: 'Login could not be completed. Please try again.'
+    });
+  }
+});
+
 // Password reset with Firebase response validation.
 app.post('/api/auth/forgot-password', rateLimit({ max: 5 }), async (req, res) => {
   const generic = {
